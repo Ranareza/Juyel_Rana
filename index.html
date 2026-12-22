@@ -137,6 +137,19 @@
   input[type=file]{display:none}
   .skel{height:150px;border-radius:18px;margin:14px 0;background:linear-gradient(90deg,#e4ece6 25%,#f1f6f2 37%,#e4ece6 63%);background-size:400% 100%;animation:sk 1.3s infinite}
   @keyframes sk{0%{background-position:100% 50%}100%{background-position:0 50%}}
+  .shot .bt .s{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(60px,1fr));gap:4px}
+  .shot .bt button,.shot .bt .s a{font-size:13px;padding:8px 4px;border-radius:9px}
+  .shot .bt .s a{font-size:12px;background:#25d366;color:#06331a}
+  .shot .bt .del{grid-column:1/-1;background:var(--red-bg);color:var(--red);box-shadow:none}
+  .queue{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .q{position:relative;width:92px;height:92px}
+  .q img{width:100%;height:100%;object-fit:cover;border-radius:12px;border:1px solid var(--line);cursor:zoom-in}
+  .q button{position:absolute;top:-6px;right:-6px;width:24px;height:24px;padding:0;border-radius:50%;background:var(--red);font-size:12px}
+  .pwrap{overflow:auto;max-height:70vh;background:#fff;border:1px solid var(--line);border-radius:12px}
+  .pwrap table{border-collapse:collapse;width:100%;font-size:12.5px;white-space:nowrap}
+  .pwrap th,.pwrap td{border:1px solid var(--line);padding:6px 9px;text-align:left}
+  .pwrap th{position:sticky;top:0;background:var(--g1);color:#fff}
+  .pwrap tr:nth-child(even) td{background:#f4f9f6}
   footer{text-align:center;color:var(--muted);font-size:11.5px;margin:22px 0 0}
 </style>
 </head>
@@ -183,7 +196,7 @@
   </section>
 
   <div id="banner"></div>
-  <div class="bar"><span id="count"></span><span><button class="ghost" id="reload">↻ Refresh data</button><button class="ghost" id="lockBtn" style="display:none">🔒 Lock editing</button></span></div>
+  <div class="bar"><span id="count"></span><span><button class="ghost" id="pendBtn">📋 Pending list</button><button class="ghost" id="reload">↻ Refresh data</button><button class="ghost" id="lockBtn" style="display:none">🔒 Lock editing</button></span></div>
   <div id="results"></div>
   <footer>Capital letters are applied automatically · Editing needs a password</footer>
 </main>
@@ -192,7 +205,7 @@
 
 <div id="overlay"><div id="modal" role="dialog" aria-modal="true">
   <h2>🔐 Enter password</h2>
-  <div class="hint">Needed to edit Quality Comments, Higher Management &amp; Merchant and Report Date.</div>
+  <div class="hint">Needed to edit comments and Report Date, and to upload or delete photos.</div>
   <input id="pw" type="password" autocomplete="off">
   <div id="pwErr" class="status err"></div>
   <div class="btns"><button class="sec" id="pwCancel">Cancel</button><button id="pwOk">Unlock</button></div>
@@ -283,9 +296,43 @@ function search(){
   return rows;
 }
 
+let showPending = false;
+const PCOLS = [['Year',r=>yearOf(r.sheet)],['Row',r=>r.row],['Fabric Receive Date',r=>r.received],['Buyer',r=>r.buyer],['Order No',r=>r.order],
+  ['F/Type',r=>r.ftype],['Color',r=>r.color],['Yarn Count',r=>r.count],['Brand',r=>r.brand],['Lot No',r=>r.lot]];
+function pendingRows(){
+  const lot = norm($('lot').value), brand = norm($('brand').value), sheet = $('year').value;
+  return ALL.filter(r => !String(r.qc||'').trim() && (r.lot||r.buyer||r.order) &&
+      (sheet==='all' || r.sheet===sheet) && (!lot || norm(r.lot).includes(lot)) && (!brand || norm(r.brand).includes(brand)))
+    .sort((a,b)=> SHEETS.indexOf(a.sheet)-SHEETS.indexOf(b.sheet) || a.row-b.row);
+}
+function excelLib(){
+  if (window.XLSX) return Promise.resolve();
+  return new Promise((res,rej)=>document.head.append(el('script',{src:'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',onload:res,
+    onerror:e=>{ e.target.remove(); rej(new Error('Could not load Excel tool. Check internet.')); }})));
+}
+async function downloadPending(){
+  try{
+    await excelLib();
+    const ws = XLSX.utils.aoa_to_sheet([PCOLS.map(c=>c[0]), ...pendingRows().map(r=>PCOLS.map(c=>c[1](r) ?? ''))]);
+    ws['!cols'] = [6,6,20,22,16,14,18,30,18,18].map(wch=>({wch}));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Pending');
+    XLSX.writeFile(wb, 'Yarn_Test_Pending_List.xlsx');
+  }catch(e){ banner(e.message,'err'); }
+}
+function renderPending(out){
+  const rows = pendingRows();
+  $('count').innerHTML = '<b>' + rows.length + '</b> pending';
+  if (!rows.length){ out.append(el('div',{class:'empty',text:'No pending record.'})); return; }
+  out.append(el('div',{class:'actions',style:'margin-bottom:10px'}, el('button',{text:'⬇ Download Excel',onclick:downloadPending})),
+    el('div',{class:'pwrap'}, el('table',{},
+      el('thead',{}, el('tr',{}, PCOLS.map(c=>el('th',{text:c[0]})))),
+      el('tbody',{}, rows.map(r=>el('tr',{}, PCOLS.map(c=>el('td',{text:String(c[1](r) || '—')}))))))));
+}
+
 function render(){
   card.refreshers = [];
   const out = $('results'); out.innerHTML='';
+  if (showPending) return renderPending(out);
   const rows = search();
   if (rows===null){ $('count').textContent=''; out.append(el('div',{class:'empty'}, el('div',{class:'big',text:'🧶'}), 'Type a Lot No and/or Brand to see the report.')); return; }
   $('count').innerHTML = '<b>' + rows.length + '</b> record' + (rows.length===1?'':'s') + ' found' + (rows.length>MAX_RESULTS?' · showing first '+MAX_RESULTS+' (type more to narrow)':'');
@@ -353,67 +400,112 @@ function card(r){
 
   // ----- photo box -----
   const camIn = el('input',{type:'file',accept:'image/*',capture:'environment'});
-  const galIn = el('input',{type:'file',accept:'image/*'});
-  const prev = el('img',{class:'prev',style:'display:none',alt:'Selected photo'});
-  const zoomHint = el('div',{class:'zoomhint',text:'🔍 Tap the photo to view it full screen and check it'});
-  prev.addEventListener('click',()=>openLightbox(prev.src));
-  const upBtn = el('button',{text:'⬆ Upload photo',disabled:'',style:'display:none'});
+  const galIn = el('input',{type:'file',accept:'image/*',multiple:''});
+  const queueBox = el('div',{class:'queue'});
+  const upBtn = el('button',{text:'⬆ Upload',style:'display:none'});
   const upSt = el('div',{class:'status'});
   const shots = el('div',{class:'shots'});
-  let blob = null;
+  let queue = [], busy = false;
+  const showQueue = () => {
+    queueBox.innerHTML='';
+    queue.forEach((q,i)=>queueBox.append(el('div',{class:'q'},
+      el('img',{src:q.url,alt:'Selected photo '+(i+1),onclick:()=>openLightbox(q.url)}),
+      el('button',{type:'button',text:'✕',onclick:()=>{ if (busy) return; queue.splice(i,1); showQueue(); }}))));
+    upBtn.style.display = queue.length && sessionPw ? '' : 'none';
+    upBtn.disabled = busy;
+    upBtn.textContent = '⬆ Upload ' + queue.length + ' photo' + (queue.length===1?'':'s');
+  };
+  const share = async u => {
+    const text = 'Yarn Test Report – Lot ' + (r.lot||'') + (r.brand ? ' ('+r.brand+')' : '');
+    try{
+      if (navigator.share) await navigator.share({title:text, text, url:u});
+      else { await navigator.clipboard.writeText(text+'\n'+u); upSt.className='status ok'; upSt.textContent='✔ Link copied. Paste it anywhere.'; }
+    }catch(e){ if (e.name!=='AbortError'){ upSt.className='status err'; upSt.textContent='Could not share: '+e.message; } }
+  };
+  const remove = async (u, btn) => {
+    if (!sessionPw) return askPassword();
+    if (!confirm('Delete this photo from the sheet and Google Drive?')) return;
+    btn.disabled = true; upSt.className='status'; upSt.textContent='Deleting…';
+    try{
+      const j = await api({action:'deletePhoto', password:sessionPw, sheet:r.sheet, row:r.row, key:keyOf(r), url:u});
+      r.photo = j.photo; showShots(r.photo); resetLock();
+      upSt.className='status ok'; upSt.textContent='✔ Photo deleted';
+    }catch(e){ btn.disabled=false; upSt.className='status err'; upSt.textContent='✖ '+e.message; if (/password/i.test(e.message)) lockAll(); }
+  };
   const showShots = txt => {
     shots.innerHTML='';
     const urls = String(txt||'').split(/\s+/).filter(u=>/^https?:\/\//.test(u));
     shots.style.display = urls.length ? '' : 'none';
-    urls.forEach((u,i)=>{
+    urls.forEach(u=>{
       const id = driveId(u);
       const th = el('a',{class:'th',href:u,target:'_blank',rel:'noopener'}, el('span',{text:'📷'}));
       if (id) th.style.backgroundImage = 'url("https://drive.google.com/thumbnail?id='+id+'&sz=w500")';
+      const del = el('button',{class:'del',type:'button',text:'🗑 Delete'});
+      del.addEventListener('click',()=>remove(u,del));
+      if (!sessionPw) del.style.display='none';
+      const wa = 'https://wa.me/?text=' + encodeURIComponent('Yarn Test Report – Lot '+(r.lot||'')+'\n'+u);
       shots.append(el('div',{class:'shot'}, th,
         el('div',{class:'bt'},
           el('a',{class:'v',href:u,target:'_blank',rel:'noopener',text:'👁 View'}),
-          el('a',{class:'d',href: id ? 'https://drive.google.com/uc?export=download&id='+id : u, target:'_blank', rel:'noopener', text:'⬇ Download'}))));
+          el('a',{class:'d',href: id ? 'https://drive.google.com/uc?export=download&id='+id : u, target:'_blank', rel:'noopener', text:'⬇ Download'}),
+          el('div',{class:'s'},
+            el('a',{href:wa,target:'_blank',rel:'noopener',text:'WhatsApp'}),
+            el('button',{class:'sec',type:'button',text:'📤 Share',onclick:()=>share(u)})),
+          del)));
     });
   };
-  showShots(r.photo);
-  const pick = async f => {
-    if (!f) return;
-    upSt.className='status'; upSt.textContent='Preparing photo…';
-    try{
-      blob = await shrink(f);
-      prev.src = URL.createObjectURL(blob); prev.style.display=''; zoomHint.style.display='block';
-      upBtn.style.display=''; upBtn.disabled=false;
-      upSt.textContent='Ready – ' + Math.round(blob.size/1024) + ' KB. Press Upload.';
-    }catch(e){ upSt.className='status err'; upSt.textContent='Could not read this photo: '+e.message; }
+  const pick = async files => {
+    const list = [...files]; camIn.value=''; galIn.value='';
+    if (!list.length || !sessionPw) return;
+    resetLock(); upSt.className='status'; upSt.textContent='Preparing…';
+    let bad = 0;
+    for (const f of list){
+      try{ const blob = await shrink(f); queue.push({blob, url:URL.createObjectURL(blob)}); }catch(e){ bad++; }
+    }
+    showQueue();
+    upSt.className = bad ? 'status err' : 'status';
+    upSt.textContent = bad ? bad+' photo(s) could not be read.' : queue.length+' ready. Tap a photo to check it, then press Upload.';
   };
-  camIn.addEventListener('change',()=>pick(camIn.files[0]));
-  galIn.addEventListener('change',()=>pick(galIn.files[0]));
+  camIn.addEventListener('change',()=>pick(camIn.files));
+  galIn.addEventListener('change',()=>pick(galIn.files));
   upBtn.addEventListener('click', async ()=>{
-    upBtn.disabled=true; upSt.className='status'; upSt.textContent='Uploading… please wait';
+    if (!sessionPw) return askPassword();
+    const pw = sessionPw, total = queue.length; busy = true; showQueue();
     try{
-      const data = await toBase64(blob);
-      const j = await api({action:'photo', sheet:r.sheet, row:r.row, key:keyOf(r), mime:'image/jpeg', data});
-      r.photo = j.photo; showShots(r.photo);
-      upSt.className='status ok'; upSt.textContent='✔ Photo saved to Drive and link added to the sheet';
-      prev.style.display='none'; zoomHint.style.display='none'; upBtn.style.display='none'; blob=null; camIn.value=''; galIn.value='';
-    }catch(e){ upSt.className='status err'; upSt.textContent='✖ '+e.message; upBtn.disabled=false; }
+      for (let n=1; queue.length; n++){
+        upSt.className='status'; upSt.textContent='Uploading '+n+' of '+total+'… please wait';
+        resetLock();
+        const data = await toBase64(queue[0].blob);
+        const j = await api({action:'photo', password:pw, sheet:r.sheet, row:r.row, key:keyOf(r), mime:'image/jpeg', data});
+        r.photo = j.photo; showShots(r.photo); queue.shift(); showQueue();
+      }
+      upSt.className='status ok'; upSt.textContent='✔ '+total+' photo(s) saved to Drive';
+    }catch(e){ upSt.className='status err'; upSt.textContent='✖ '+e.message+' ('+queue.length+' not uploaded)'; if (/password/i.test(e.message)) lockAll(); }
+    busy = false; showQueue();
+  });
+  const camBtn = el('button',{class:'sec',text:'📸 Take photo',onclick:()=>camIn.click()});
+  const galBtn = el('button',{class:'sec',text:'🖼 From gallery',onclick:()=>galIn.click()});
+  const photoUnlock = el('button',{class:'amber',text:'🔒 Unlock to add or delete photos',onclick:()=>askPassword()});
+  card.refreshers.push(()=>{
+    const open = !!sessionPw;
+    camBtn.style.display = galBtn.style.display = open ? '' : 'none';
+    photoUnlock.style.display = open ? 'none' : '';
+    showShots(r.photo); showQueue();
   });
 
   const photoBox = el('div',{class:'photo'},
     el('div',{class:'t',text:'📷 Report photos'}),
     shots,
-    el('div',{class:'btns'},
-      el('button',{class:'sec',text:'📸 Take photo',onclick:()=>camIn.click()}),
-      el('button',{class:'sec',text:'🖼 From gallery',onclick:()=>galIn.click()}),
-      camIn, galIn),
-    prev, zoomHint, el('div',{class:'btns',style:'margin-top:10px'},upBtn), upSt);
+    el('div',{class:'btns'}, photoUnlock, camBtn, galBtn, camIn, galIn),
+    queueBox, el('div',{class:'btns',style:'margin-top:10px'},upBtn), upSt);
+  card.refreshers[card.refreshers.length-1]();
 
   const c = el('div',{class:'card'},
     el('div',{class:'card-h'},
       el('div',{}, el('div',{class:'lot',text:'Lot No'}), el('div',{class:'lotno',text:r.lot||'—'})),
       el('div',{class:'pills'}, badge, el('span',{class:'pill brand',text:r.brand||'—'}), el('span',{class:'pill',text:yearOf(r.sheet)+' · row '+r.row}))),
     el('div',{class:'grid'},
-      tile('👤','Buyer',r.buyer,true), tile('🧵','Yarn Count',r.count), tile('📦','Order No',r.order),
+      tile('📥','Fabric Receive Date',r.received,true), tile('👤','Buyer',r.buyer,true), tile('🧵','Yarn Count',r.count), tile('📦','Order No',r.order),
       tile('🧶','F/Type',r.ftype), tile('🎨','Color',r.color)),
     el('div',{class:'edit'},
       el('div',{class:'elabel'}, el('span',{text:'📅 Report Date'}), state),
@@ -485,6 +577,11 @@ forceUpper($('lot')); forceUpper($('brand'));
 let t; const debounced = ()=>{ clearTimeout(t); t=setTimeout(()=>{ render(); refreshCards(); },150); };
 ['lot','brand'].forEach(id => $(id).addEventListener('input', debounced));
 $('year').addEventListener('change', debounced);
+$('pendBtn').addEventListener('click', ()=>{
+  showPending = !showPending;
+  $('pendBtn').textContent = showPending ? '🔎 Back to search' : '📋 Pending list';
+  render(); refreshCards();
+});
 $('reload').addEventListener('click', ()=> loadData().then(refreshCards));
 loadData();
 </script>
