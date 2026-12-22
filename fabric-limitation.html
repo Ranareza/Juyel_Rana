@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Fabric Wise Limitation List</title>
+<style>
+:root{--ink:#14263a;--muted:#5d6f80;--bg:#eef2f6;--line:#d7e0e8;--navy:#15324b;--blue:#176b87}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Arial,"Segoe UI",sans-serif}
+header{background:linear-gradient(110deg,var(--navy),var(--blue));color:#fff;padding:18px 16px}
+header div{max-width:860px;margin:auto}
+h1{margin:0;font-size:21px}header small{opacity:.85}
+main{max-width:860px;margin:auto;padding:14px}
+.panel{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+label{display:block;font-size:12px;font-weight:700;text-transform:uppercase;color:var(--muted);margin:10px 0 4px}
+input,select,button{font:inherit;width:100%;padding:11px;border-radius:10px;border:1.5px solid #c5d1dc;background:#fff;color:var(--ink)}
+button{background:var(--blue);border:0;color:#fff;font-weight:700;cursor:pointer}
+button.small{width:auto;padding:7px 12px;font-size:13px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+#msg{color:#b42318;font-weight:700;margin-top:8px;min-height:1em}
+h2{margin:0 0 10px;font-size:18px;color:var(--navy)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.tile{background:#f5f8fb;border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+.tile b{display:block;font-size:11px;text-transform:uppercase;color:var(--muted)}
+.tile span{font-weight:700;white-space:pre-line}
+ul{list-style:none;padding:0;margin:0}
+li{background:#fff8e6;border-left:4px solid #f2a516;border-radius:6px;padding:8px 12px;margin-bottom:6px;white-space:pre-line}
+.photos{display:grid;gap:10px}
+.photos img{width:100%;max-height:75vh;object-fit:contain;background:#f5f8fb;border-radius:10px;cursor:zoom-in;display:block}
+.wait{padding:30px;text-align:center;color:var(--muted);background:#f5f8fb;border-radius:10px}
+#full{position:fixed;inset:0;background:#000;display:none;overflow:auto;z-index:9}
+#full.show{display:flex}
+#full img{margin:auto;max-width:100%;max-height:100%;cursor:zoom-in}
+#full.zoom img{max-width:none;max-height:none;cursor:zoom-out}
+#close{position:fixed;top:12px;right:12px;width:auto;background:rgba(255,255,255,.25)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><div><h1>Fabric Wise Limitation List</h1><small>M.N Dyeing Printing &amp; Washing Mills Ltd.</small></div></header>
+<main>
+  <form class="panel" id="login">
+    <label for="pw">Password</label>
+    <input id="pw" type="password" required>
+    <button style="margin-top:12px" id="go">Open</button>
+  </form>
+
+  <section id="app" hidden>
+    <div class="panel">
+      <div class="row"><small id="stamp"></small><span><button class="small" id="refresh">↻ Refresh</button> <button class="small" id="lock">🔒 Lock</button></span></div>
+      <label for="filter">Search fabric type</label>
+      <input id="filter" placeholder="e.g. CVC, rib, fleece">
+      <label for="fabric">Fabric Type</label>
+      <select id="fabric"></select>
+      <label for="gsm">GSM</label>
+      <select id="gsm"></select>
+    </div>
+    <div id="out"></div>
+  </section>
+  <div id="msg"></div>
+</main>
+<div id="full"><img id="fullImg" alt="Fabric photo"><button id="close">✕ Close</button></div>
+
+<script>
+/* Paste your Web App URL (ends with /exec) between the quotes. */
+const API_URL = 'https://script.google.com/macros/s/AKfycbxlAhfxohxCjNQUkqJDBdYJWT03Pe9eP3mVvTKgSSb31kGWCOBnRX9yLyZ3k2slotcC/exec';
+
+const $ = id => document.getElementById(id);
+const CHUNK = 5 * 1024 * 1024;
+let password = '', info = null, entries = {}, blocks = [], photoCache = {}, drawing = 0;
+
+function el(tag, props, ...kids){ const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; }
+async function api(body){
+  const r = await fetch(API_URL, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify({...body, password})});
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error || 'Server error');
+  return j;
+}
+
+/* ---------- read only the needed parts of the .xlsx (it is a zip file) ---------- */
+async function bytes(start, end){
+  const out = new Uint8Array(end - start + 1), version = info.version;
+  for (let s = start; s <= end; s += CHUNK){
+    const j = await api({action:'read', version, start:s, end:Math.min(end, s+CHUNK-1)});
+    const bin = atob(j.data);
+    for (let i=0;i<bin.length;i++) out[s-start+i] = bin.charCodeAt(i);
+  }
+  return out;
+}
+async function readIndex(){
+  const tail = await bytes(Math.max(0, info.size-70000), info.size-1);
+  const dv = new DataView(tail.buffer);
+  let p = tail.length - 22;
+  while (p >= 0 && dv.getUint32(p,true) !== 0x06054b50) p--;
+  if (p < 0) throw new Error('The file in Drive is not a valid .xlsx');
+  const count = dv.getUint16(p+10,true), size = dv.getUint32(p+12,true), at = dv.getUint32(p+16,true);
+  const cd = await bytes(at, at+size-1), c = new DataView(cd.buffer), td = new TextDecoder();
+  entries = {};
+  for (let i=0, o=0; i<count; i++){
+    const n = c.getUint16(o+28,true);
+    entries[td.decode(cd.subarray(o+46, o+46+n))] = {method:c.getUint16(o+10,true), csize:c.getUint32(o+20,true), offset:c.getUint32(o+42,true)};
+    o += 46 + n + c.getUint16(o+30,true) + c.getUint16(o+32,true);
+  }
+}
+async function unzip(name){
+  const e = entries[name];
+  if (!e) throw new Error('Missing part in Excel file: '+name);
+  const head = await bytes(e.offset, e.offset+29), h = new DataView(head.buffer);
+  const start = e.offset + 30 + h.getUint16(26,true) + h.getUint16(28,true);
+  const data = e.csize ? await bytes(start, start+e.csize-1) : new Uint8Array();
+  if (e.method === 0) return data;
+  return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+}
+const xml = async name => new DOMParser().parseFromString(new TextDecoder().decode(await unzip(name)), 'application/xml');
+const all = (node, tag) => [...node.getElementsByTagNameNS('*', tag)];
+const RID = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+function resolve(from, target){
+  if (target.startsWith('/')) return target.slice(1);
+  const parts = from.split('/').slice(0,-1);
+  target.split('/').forEach(s => s==='..' ? parts.pop() : parts.push(s));
+  return parts.join('/');
+}
+async function rels(part){
+  const path = part.replace(/([^/]+)$/, '_rels/$1.rels'), map = {};
+  if (entries[path]) all(await xml(path),'Relationship').forEach(r => map[r.getAttribute('Id')] = resolve(part, r.getAttribute('Target')));
+  return map;
+}
+const colNo = ref => [...ref.match(/^[A-Z]+/)[0]].reduce((n,ch)=>n*26+ch.charCodeAt(0)-64, 0);
+const rowNo = ref => +ref.match(/\d+$/)[0];
+const clean = s => String(s ?? '').replace(/\u00a0/g,' ').replace(/[ \t]+/g,' ').trim();
+
+/* ---------- turn the sheet into one block per merged Fabric Type ---------- */
+async function loadBook(){
+  await readIndex();
+  const shared = entries['xl/sharedStrings.xml']
+    ? all(await xml('xl/sharedStrings.xml'),'si').map(si => all(si,'t').filter(t=>t.parentNode.localName!=='rPh').map(t=>t.textContent).join('')) : [];
+  const book = await xml('xl/workbook.xml'), bookRels = await rels('xl/workbook.xml');
+  for (const s of all(book,'sheet')){
+    if ((s.getAttribute('state')||'visible') !== 'visible') continue;
+    const part = bookRels[s.getAttributeNS(RID,'id')], doc = await xml(part);
+    const grid = [];
+    all(doc,'c').forEach(c => {
+      const ref = c.getAttribute('r'), type = c.getAttribute('t');
+      let v = type==='inlineStr' ? all(c,'t').map(t=>t.textContent).join('') : (all(c,'v')[0]?.textContent ?? '');
+      if (type==='s' && v!=='') v = shared[+v];
+      else if (!type && v!=='') v = String(Math.round(v*1000)/1000);
+      (grid[rowNo(ref)] ||= [])[colNo(ref)] = clean(v);
+    });
+    const header = grid.findIndex(r => r && /fabric type/i.test(r[1]) && /g\.?s\.?m/i.test(r[6]));
+    if (header < 0) continue;                         // needs Fabric Type in A and GSM in F
+
+    const spans = {};                                  // first row -> last row of merged column A
+    all(doc,'mergeCell').forEach(m => { const [a,b] = m.getAttribute('ref').split(':'); if (colNo(a)===1) spans[rowNo(a)] = rowNo(b); });
+    blocks = [];
+    for (let r = header+1; r < grid.length; r++){
+      const row = grid[r] || [];
+      const prev = blocks[blocks.length-1];
+      if (row[1]) blocks.push({name:row[1], first:r, last:spans[r]||r, photos:[]});
+      else if (prev && r > prev.last && row[7]) prev.last = r;
+    }
+    blocks.forEach(b => {
+      const col = n => { const v=[]; for (let r=b.first;r<=b.last;r++){ const x=grid[r]?.[n]; if (x) v.push(x); } return v; };
+      const uniq = n => [...new Set(col(n))];
+      Object.assign(b, {comp:uniq(2), count:uniq(3), stitch:uniq(4), gsm:uniq(6), limits:col(7)});
+    });
+
+    const drawingEl = all(doc,'drawing')[0];
+    if (drawingEl){
+      const dPart = (await rels(part))[drawingEl.getAttributeNS(RID,'id')], d = await xml(dPart), media = await rels(dPart);
+      [...d.documentElement.children].forEach(a => {
+        const blip = all(a,'blip')[0], from = all(a,'from')[0];
+        if (!blip || !from) return;
+        const num = (node, tag) => +all(node,tag)[0].textContent;
+        if (num(from,'col') < 7) return;               // photos in column H (or to its right)
+        const to = all(a,'to')[0], r1 = num(from,'row')+1, r2 = to ? num(to,'row')+1 : r1;
+        const mid = Math.floor((r1+r2)/2);
+        const block = blocks.find(b => mid>=b.first && mid<=b.last) || blocks.find(b => r1>=b.first && r1<=b.last);
+        const rot = +(all(a,'xfrm')[0]?.getAttribute('rot') || 0) / 60000;
+        if (block) block.photos.push({path:media[blip.getAttributeNS(RID,'embed')], rot, row:r1});
+      });
+      blocks.forEach(b => b.photos.sort((x,y)=>x.row-y.row));
+    }
+    return;
+  }
+  throw new Error('No sheet found with "Fabric Type" in column A and "G.S.M" in column F.');
+}
+
+/* ---------- photos: show them turned the same way as in Excel ---------- */
+function stripExif(b){
+  if (b[0]!==0xFF || b[1]!==0xD8) return [b];
+  const keep = [b.subarray(0,2)]; let i = 2;
+  while (i+4 <= b.length && b[i]===0xFF && b[i+1]!==0xDA){
+    const len = (b[i+2]<<8) + b[i+3] + 2;
+    if (b[i+1]!==0xE1) keep.push(b.subarray(i,i+len));
+    i += len;
+  }
+  keep.push(b.subarray(i)); return keep;
+}
+function photoUrl(p){
+  const key = p.path + '|' + p.rot;
+  return photoCache[key] ||= (async () => {
+    const data = await unzip(p.path);
+    const blob = new Blob(stripExif(data), {type: /png$/i.test(p.path) ? 'image/png' : 'image/jpeg'});
+    if (!p.rot) return URL.createObjectURL(blob);
+    const img = await createImageBitmap(blob);
+    const s = Math.min(1, 3000/Math.max(img.width,img.height)), w = img.width*s, h = img.height*s;
+    const rad = p.rot*Math.PI/180, sin = Math.abs(Math.sin(rad)), cos = Math.abs(Math.cos(rad));
+    const cv = el('canvas', {width:Math.round(w*cos+h*sin), height:Math.round(w*sin+h*cos)}), cx = cv.getContext('2d');
+    cx.translate(cv.width/2, cv.height/2); cx.rotate(rad); cx.drawImage(img, -w/2, -h/2, w, h);
+    return URL.createObjectURL(await new Promise(res => cv.toBlob(res,'image/jpeg',0.92)));
+  })().catch(e => { delete photoCache[key]; throw e; });
+}
+
+/* ---------- screen ---------- */
+const nameKey = s => s.toLowerCase().replace(/\s+/g,'');
+function fillSelect(sel, items, first){
+  const keep = sel.value;
+  sel.replaceChildren(el('option',{value:'',textContent:first}), ...items.map(([value,textContent])=>el('option',{value,textContent})));
+  sel.value = items.some(i=>i[0]===keep) ? keep : '';
+}
+function fillFabrics(){
+  const q = nameKey($('filter').value), names = new Map();
+  blocks.forEach(b => { const k = nameKey(b.name); if (k.includes(q) && !names.has(k)) names.set(k, b.name); });
+  fillSelect($('fabric'), [...names].sort((a,b)=>a[1].localeCompare(b[1])), 'Select fabric type ('+names.size+')');
+  fillGsm();
+}
+const gsmKeys = b => b.gsm.length ? b.gsm : ['Not given'];
+function fillGsm(){
+  const list = [...new Set(blocks.filter(b=>nameKey(b.name)===$('fabric').value).flatMap(gsmKeys))]
+    .sort((a,b)=>a.localeCompare(b,undefined,{numeric:true}));
+  fillSelect($('gsm'), list.map(g=>[g,g]), 'Select GSM');
+  if (list.length===1) $('gsm').value = list[0];
+  show();
+}
+async function show(){
+  const run = ++drawing, f = $('fabric').value, g = $('gsm').value, out = $('out');
+  out.replaceChildren();
+  if (!f || !g) return;
+  const jobs = [];
+  blocks.filter(b => nameKey(b.name)===f && gsmKeys(b).includes(g)).forEach(b => {
+    const tile = (label, v) => el('div',{className:'tile'}, el('b',{textContent:label}), el('span',{textContent:v.join('\n') || '—'}));
+    const photos = el('div',{className:'photos'});
+    b.photos.forEach(p => { const box = el('div',{className:'wait',textContent:'Loading photo…'}); photos.append(box); jobs.push([p,box]); });
+    out.append(el('div',{className:'panel'},
+      el('h2',{textContent:b.name+' · GSM '+g}),
+      el('div',{className:'grid'}, tile('Fabric Composition',b.comp), tile('Yarn Count',b.count), tile('Stitch Length',b.stitch)),
+      el('label',{textContent:'Limitations'}),
+      el('ul',{}, ...(b.limits.length?b.limits:['—']).map(t=>el('li',{textContent:t}))),
+      el('label',{textContent:'Visual'}),
+      b.photos.length ? photos : el('div',{className:'wait',textContent:'No photo'})));
+  });
+  for (const [p,box] of jobs){                         // one photo at a time
+    if (run !== drawing) return;
+    try{
+      const src = await photoUrl(p);
+      const img = el('img',{src, alt:'Fabric photo'});
+      img.onclick = () => { $('fullImg').src = src; $('full').className='show'; };
+      box.replaceWith(img);
+    }catch(e){ box.textContent = 'Photo could not be loaded: '+e.message; }
+  }
+}
+async function load(){
+  $('msg').textContent = 'Loading…';
+  try{
+    if (API_URL.startsWith('PASTE')) throw new Error('Setup not finished: put the Web App URL in API_URL.');
+    info = await api({action:'info'});
+    Object.values(photoCache).forEach(p => p.then(URL.revokeObjectURL, ()=>{})); photoCache = {};
+    await loadBook();
+    $('login').hidden = true; $('app').hidden = false;
+    $('stamp').textContent = 'Excel updated: ' + new Date(info.updated).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'});
+    $('msg').textContent = '';
+    fillFabrics();
+  }catch(e){ $('msg').textContent = e.message; }
+}
+$('login').onsubmit = async e => { e.preventDefault(); password = $('pw').value; $('go').disabled = true; await load(); $('go').disabled = false; };
+$('refresh').onclick = load;
+$('lock').onclick = () => location.reload();
+$('filter').oninput = fillFabrics;
+$('fabric').onchange = () => { $('gsm').value=''; fillGsm(); };
+$('gsm').onchange = show;
+$('full').onclick = e => { if (e.target===$('fullImg')) $('full').classList.toggle('zoom'); else $('full').className=''; };
+document.onkeydown = e => { if (e.key==='Escape') $('full').className=''; };
+</script>
+</body>
+</html>
