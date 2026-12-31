@@ -45,7 +45,9 @@ details.manual summary{cursor:pointer;color:#456;font-size:13px;margin:6px 0}
    <div class="map" id="mapSmp"></div><div class="note" id="infoSmp">Needs: Buyer, Order No and Color columns. The date is read from each sheet name.</div></div>
  <div class="box"><label for="fileDev">3) Development &amp; Sample Fabric Test Report (optional)</label><input id="fileDev" type="file" accept=".xlsx,.xlsm,.xls"><div class="note" id="infoDev">Searched by Lot (leading 260 ignored, other digits must match); if not found, by Buyer, Style/Order and Color.</div></div>
   <div class="box"><label for="fileHeat">4) Heat Set Update (optional)</label><input id="fileHeat" type="file" accept=".xlsx,.xlsm,.xls"><div class="note" id="infoHeat">Searched by Batch No; if not found, by Order No and Color.</div></div>
+ <div class="box" style="margin-top:10px"><label for="fileMan">5) Buyer Manual</label><input id="fileMan" type="file" accept=".xlsx,.xlsm,.xls"></div>
  </div></details>
+ <div class="box" style="margin:10px 0"><b>Buyer (for Technical Sheet)</b><div class="note" id="infoMan">Buyer Manual not loaded yet.</div><div id="buyers" style="display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:8px"></div></div>
  <div class="row" style="margin-top:14px">
   <div class="field" style="min-width:260px;flex:1"><label for="batch">Batch No (several: separate with commas)</label><input id="batch" type="text" placeholder="e.g. 1234 (leading 260 is ignored for the Test Report)"></div>
   <div class="field"><label for="back">Look back</label><select id="back"><option value="1">1 day before unload</option><option value="2" selected>1–2 days before unload</option></select></div>
@@ -116,7 +118,7 @@ function lookHtml(t,key,pairs){
  return h}
 const REG=new Map();let regN=0;const reg=r=>{const id='r'+(++regN);REG.set(id,r);return id};
 function tableSel(headers,rows,ids,grp,pre){return `<div class="tablewrap"><table><thead><tr><th>Use</th>${headers.map(h=>'<th>'+esc(h)+'</th>').join('')}</tr></thead><tbody>${rows.map((r,i)=>`<tr class="selrow"><td><input type="checkbox" class="sel" data-id="${ids[i]}" data-grp="${encodeURIComponent(grp)}"${pre?' checked':''}></td>${r.map(v=>'<td>'+esc(v)+'</td>').join('')}</tr>`).join('')}</tbody></table></div>`}
-const extra=(key,pairs)=>{const h=lookHtml('dev',key,pairs)+lookHtml('heat',key,pairs);
+const extra=(key,pairs)=>{PAIRS.set(key,pairs);const h=lookHtml('dev',key,pairs)+lookHtml('heat',key,pairs);
  return h+(h.includes('class="sel"')?`<div class="mkbar"><button class="mk" data-key="${encodeURIComponent(key)}">Create ARDON Technical Sheet (Excel)</button><span class="note" style="margin:0">Uses the ticked row of each report above (one row per report).</span><div class="mkmsg status" style="flex-basis:100%;margin:0"></div></div>`:'')};
 const S={dye:{wb:null,parsed:[],ov:{}},smp:{wb:null,parsed:[],ov:{}}};let csvRows=[];
 
@@ -256,8 +258,35 @@ function collect(row,map,colFn,missing,names){const out=[];
 const xe=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 function setCell(xml,ref,val){const re=new RegExp('<c r="'+ref+'"([^>]*?)(?:/>|>[\\s\\S]*?</c>)');if(!re.test(xml))throw new Error('Cell '+ref+' not found in the template');
  return xml.replace(re,(m,a)=>{a=a.replace(/\s+t="[^"]*"/,'');return typeof val==='number'?`<c r="${ref}"${a}><v>${val}</v></c>`:`<c r="${ref}"${a} t="inlineStr"><is><t xml:space="preserve">${xe(val)}</t></is></c>`})}
-async function buildTech(fills){const zip=await JSZip.loadAsync(TPL_B64,{base64:true}),f='xl/worksheets/sheet1.xml';let xml=await zip.file(f).async('string');
- fills.forEach(([c,v])=>{xml=setCell(xml,c,v)});zip.file(f,xml);
+// ---- Buyer Manual: sheet name = buyer name(s), comma separated. C6:C15 (C:D merged) = Buyer Requirement. ----
+let MAN=[];const PAIRS=new Map();
+function manValues(ws){const out=[];for(let r=5;r<15;r++){const m=(ws['!merges']||[]).find(m=>m.s.c<=2&&m.e.c>=2&&m.s.r<=r&&m.e.r>=r),
+  c=ws[XLSX.utils.encode_cell(m?m.s:{r,c:2})];out.push(c?String(c.w??c.v??'').trim():'')}return out}
+function loadBuyers(buf){const was=MAN[document.querySelector('.buyer:checked')?.value]?.name;
+ const wb=XLSX.read(buf,{type:'array'}),list=[];
+ wb.SheetNames.forEach(sheet=>{const vals=manValues(wb.Sheets[sheet]);if(!vals.some(Boolean))return;
+  sheet.split(',').map(x=>x.trim()).filter(Boolean).forEach(name=>list.push({name,sheet,vals}))});
+ MAN=list.sort((a,b)=>a.name.localeCompare(b.name));
+ $('buyers').innerHTML=MAN.map((b,i)=>`<label style="display:flex;gap:5px;align-items:center;margin:0;font-weight:400"><input type="checkbox" class="buyer" value="${i}"${b.name===was?' checked':''}> ${esc(b.name)}</label>`).join('');
+ $('infoMan').textContent=MAN.length+' buyers. Tick one, or leave all unticked to match the Batch’s Buyer automatically.'}
+$('fileMan').onchange=async e=>{const file=e.target.files[0];if(!file)return;
+ try{loadBuyers(await file.arrayBuffer());setStatus('Loaded “'+file.name+'”.',true)}catch(err){setStatus(err.message,false)}};
+$('buyers').addEventListener('change',e=>{if(e.target.checked)document.querySelectorAll('.buyer').forEach(x=>{if(x!==e.target)x.checked=false})});
+function pickBuyer(key){const c=document.querySelector('.buyer:checked');if(c)return MAN[c.value];
+ const names=(PAIRS.get(key)||[]).map(p=>String(p.buyer||'').trim()).filter(Boolean);
+ for(const n of names){const hit=MAN.find(b=>[b.name,...b.name.split(/[()]/)].some(a=>a.trim()&&sim(a,n)>=0.9));if(hit)return hit}}
+// Wrap the requirement cells and make a row taller only when its text needs it.
+async function fitReq(zip,xml,vals){let st=await zip.file('xl/styles.xml').async('string');
+ const m=st.match(/<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/),xfs=m[1].match(/<xf\b[^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g);
+ vals.forEach((v,i)=>{const r=i+6;
+  xml=xml.replace(new RegExp('<c r="C'+r+'"([^>]*?) s="(\\d+)"'),(a,pre,s)=>{let x=xfs[s].replace(/<alignment[^>]*\/>/,q=>q.replace(/\s(wrapText|shrinkToFit)="[^"]*"/g,'').replace('<alignment','<alignment wrapText="1"'));
+   if(!x.includes('<alignment'))x=x.replace(/\/>$/,'></xf>').replace('</xf>','<alignment wrapText="1" vertical="center"/></xf>').replace('<xf ','<xf applyAlignment="1" ');
+   xfs.push(x);return `<c r="C${r}"${pre} s="${xfs.length-1}"`});
+  const lines=v.split('\n').reduce((n,l)=>n+Math.max(1,Math.ceil(l.length/34)),0),h=lines*16;
+  if(h>26.25)xml=xml.replace(new RegExp('<row r="'+r+'"[^>]*>'),row=>row.replace(/\s(ht|customHeight)="[^"]*"/g,'').replace('<row','<row ht="'+h+'" customHeight="1"'))});
+ zip.file('xl/styles.xml',st.replace(m[0],`<cellXfs count="${xfs.length}">${xfs.join('')}</cellXfs>`));return xml}
+async function buildTech(fills,req){const zip=await JSZip.loadAsync(TPL_B64,{base64:true}),f='xl/worksheets/sheet1.xml';let xml=await zip.file(f).async('string');
+ fills.forEach(([c,v])=>{xml=setCell(xml,c,v)});if(req)xml=await fitReq(zip,xml,req);zip.file(f,xml);
  return zip.generateAsync({type:'blob',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',compression:'DEFLATE'})}
 $('out').addEventListener('change',e=>{const c=e.target;if(!c.classList||!c.classList.contains('sel')||!c.checked)return;
  document.querySelectorAll('#out .sel').forEach(x=>{if(x!==c&&x.dataset.grp===c.dataset.grp)x.checked=false})});
@@ -266,17 +295,18 @@ $('out').addEventListener('click',async e=>{const b=e.target.closest('.mk');if(!
  try{if(typeof JSZip==='undefined')throw new Error('The JSZip library did not load (internet needed). Reload the page while online.');
   const key=decodeURIComponent(b.dataset.key),pick=t=>{const el=[...document.querySelectorAll('#out .sel')].find(x=>x.checked&&decodeURIComponent(x.dataset.grp)===t+'|'+key);return el?REG.get(el.dataset.id):null},
   dev=pick('dev'),heat=pick('heat');
-  if(!dev&&!heat){say('Tick a row in the Development / Heat Set report first.',false);return}
+  const buyer=pickBuyer(key);
   const missing=[],fills=[...(dev?collect(dev,DEV_MAP,(p,k)=>devCol(p,k,DEVCOL),missing,DEVNAME):[]),...(heat?collect(heat,HEAT_MAP,(p,k)=>devCol(p,k,HEATCOL),missing,HEATNAME):[])];
+  if(buyer)fills.push(...buyer.vals.map((v,i)=>['C'+(i+6),v]),['C18',buyer.name]);
   if(!fills.length){say('Nothing to fill: no matching columns/values in the ticked row(s). Columns seen: '+[dev,heat].filter(Boolean).map(r=>r.p.labels.join(' | ')).join(' || '),false);return}
-  const blob=await buildTech(fills),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='ARDON_Technical_Sheet_'+key.replace(/[^A-Za-z0-9._-]+/g,'_')+'.xlsx';document.body.appendChild(a);a.click();setTimeout(()=>{a.remove();URL.revokeObjectURL(a.href)},4000);
+  const blob=await buildTech(fills,buyer&&buyer.vals),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(buyer?buyer.name.replace(/[^A-Za-z0-9._-]+/g,'_'):'ARDON')+'_Technical_Sheet_'+key.replace(/[^A-Za-z0-9._-]+/g,'_')+'.xlsx';document.body.appendChild(a);a.click();setTimeout(()=>{a.remove();URL.revokeObjectURL(a.href)},4000);
   const mm=[...new Set(missing)];
-  say('Technical Sheet created ('+fills.length+' cells filled).'+(mm.length?' Not found or empty in report: '+mm.join(', ')+'.':''),!mm.length)}
+  say('Technical Sheet created ('+fills.length+' cells filled).'+(buyer?' Buyer requirement: '+buyer.name+'.':' No buyer selected or matched, so the ARDON requirements remain.')+(mm.length?' Not found or empty in report: '+mm.join(', ')+'.':''),!mm.length)}
  catch(err){say('Error: '+err.message,false)}});
 
-/* ===== Auto-load the 4 Excel files from Google Drive (Apps Script web app) ===== */
+/* ===== Auto-load the 5 Excel files from Google Drive (Apps Script web app) ===== */
 const API_URL='https://script.google.com/macros/s/AKfycbxkyPvMyZOlls5Qr2haIIKQeb8yjYyOxQR4wFKxRkiSwL-aDzoAPu7eP8PE8eKRJ10/exec';
-const DRIVE_KEYS=[['dye','Dyeing / Batch'],['smp','Sample Program'],['dev','Development Test Report'],['heat','Heat Set Update']];
+const DRIVE_KEYS=[['dye','Dyeing / Batch'],['smp','Sample Program'],['dev','Development Test Report'],['heat','Heat Set Update'],['manual','Buyer Manual']];
 const idb={db:null,open(){return new Promise(res=>{try{const r=indexedDB.open('ts-cache',1);r.onupgradeneeded=()=>r.result.createObjectStore('f');r.onsuccess=()=>{idb.db=r.result;res()};r.onerror=()=>res()}catch(e){res()}})},
  get(k){return new Promise(res=>{if(!idb.db)return res(null);try{const q=idb.db.transaction('f').objectStore('f').get(k);q.onsuccess=()=>res(q.result||null);q.onerror=()=>res(null)}catch(e){res(null)}})},
  set(k,v){return new Promise(res=>{if(!idb.db)return res();try{const t=idb.db.transaction('f','readwrite');t.objectStore('f').put(v,k);t.oncomplete=()=>res();t.onerror=()=>res()}catch(e){res()}})}};
@@ -293,14 +323,14 @@ async function loadFromDrive(){
  setStatus('Loading the Excel files from Google Drive…',true);
  try{await idb.open();
   const meta=await api('action=list');
-  if(meta.missing&&meta.missing.length)DRIVE_KEYS.forEach(([k,l])=>{if(!meta.files[k])rows[k]='<span class="bad">❌ '+l+': not found in the Drive folder</span>'});
+  DRIVE_KEYS.forEach(([k,l])=>{if(!meta.files[k])rows[k]='<span class="bad">❌ '+l+': not found in the Drive folder</span>'});
   let fail=0;
   for(const [k,l] of DRIVE_KEYS){const m=meta.files[k];if(!m)continue;
    try{rows[k]='⏳ '+l+': loading…';show();
     let rec=await idb.get(k),buf,cached=false;
     if(rec&&rec.id===m.id&&rec.modified===m.modified&&rec.buf){buf=rec.buf;cached=true}
     else{const j=await api('action=file&key='+k);buf=b64ToBuf(j.b64);await idb.set(k,{id:m.id,modified:m.modified,buf:buf})}
-    if(k==='dye'||k==='smp')loadDyeSmp(k,buf,m.name);else await loadLook(k,buf);
+    if(k==='dye'||k==='smp')loadDyeSmp(k,buf,m.name);else if(k==='manual')loadBuyers(buf);else await loadLook(k,buf);
     rows[k]='<span class="okk">✅ '+l+':</span> '+esc(m.name)+' <small>· saved '+fmtT(m.modified)+(cached?' · from phone memory':'')+'</small>'}
    catch(e){fail++;rows[k]='<span class="bad">❌ '+l+': '+esc(e.message)+'</span>'}
    show()}
